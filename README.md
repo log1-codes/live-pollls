@@ -51,17 +51,44 @@ and tooling, and neither imports code from the other.
 
 ```bash
 cd backend
-cp .env.example .env     # document local values; do not commit .env
+cp .env.example .env     # local values only; never commit .env
 go mod download
 go run ./cmd/server
 ```
 
-The API listens on `http://localhost:8080` by default. A `GET /health` endpoint
-returns the service status.
+The API listens on `http://localhost:8080` by default. It reads a `.env` file
+when present, without overriding variables already set in the environment.
 
-Configuration is read from process environment variables. Load your local
-values with your preferred env tooling, or export them in the shell. See
-`backend/.env.example` for the available variables.
+### Configuration
+
+| Variable      | Required | Description                                      |
+| ------------- | -------- | ------------------------------------------------ |
+| `PORT`        | No       | HTTP port, defaults to `8080`                    |
+| `MONGO_URI`   | Yes      | MongoDB connection string                        |
+| `MONGO_DB`    | Yes      | MongoDB database name                            |
+| `REDIS_URL`   | Yes      | Redis URL; `rediss://` enables TLS               |
+| `JWT_SECRET`  | Yes      | Secret used to sign JWTs                         |
+| `CORS_ORIGIN` | Yes      | Allowed origin(s), comma-separated; `*` allows all |
+
+See `backend/.env.example` for example values. Generate a real JWT secret with
+`openssl rand -hex 32`.
+
+### Health check
+
+`GET /health` pings MongoDB and Redis and returns `200` when both are reachable:
+
+```json
+{
+  "status": "ok",
+  "checks": {
+    "mongodb": "ok",
+    "redis": "ok"
+  }
+}
+```
+
+If either service is unavailable, the status is `degraded` and the endpoint
+returns `503`. The server shuts down gracefully on `SIGINT` or `SIGTERM`.
 
 ## Frontend
 
