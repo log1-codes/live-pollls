@@ -2,8 +2,10 @@ import { BrowserRouter, Navigate, Route, Routes } from 'react-router-dom'
 import ProtectedRoute from './components/ProtectedRoute'
 import { AuthProvider } from './context/AuthContext'
 import { useAuth } from './context/useAuth'
+import CreatePoll from './pages/CreatePoll'
 import Dashboard from './pages/Dashboard'
 import Login from './pages/Login'
+import Poll from './pages/Poll'
 import Signup from './pages/Signup'
 
 function PublicOnlyRoute({ children }) {
@@ -67,6 +69,15 @@ function AppRoutes() {
           </ProtectedRoute>
         }
       />
+      <Route
+        path="/polls/new"
+        element={
+          <ProtectedRoute>
+            <CreatePoll />
+          </ProtectedRoute>
+        }
+      />
+      <Route path="/polls/:id" element={<Poll />} />
       <Route path="*" element={<Navigate to="/" replace />} />
     </Routes>
   )
