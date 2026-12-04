@@ -1,0 +1,88 @@
+# Live Poll
+
+A monorepo for a real-time live polling application. Polls will be created by
+presenters, answered by audiences, and updated live via WebSockets.
+
+> **Status:** scaffolding only. No product features are implemented yet.
+
+## Stack
+
+| Layer     | Technology                        |
+| --------- | --------------------------------- |
+| Frontend  | React + Vite                      |
+| Backend   | Go + Gin                          |
+| Database  | MongoDB                           |
+| Realtime  | Redis (pub/sub) + WebSockets      |
+
+## Repository layout
+
+```text
+live-poll/
+├── frontend/              # React + Vite single-page app
+│   ├── src/
+│   └── package.json
+├── backend/               # Go + Gin API
+│   ├── cmd/server/        # Application entrypoint
+│   ├── internal/
+│   │   ├── config/        # Environment-based configuration
+│   │   ├── db/            # MongoDB and Redis clients
+│   │   ├── models/        # Domain types
+│   │   ├── handlers/      # HTTP handlers
+│   │   ├── middleware/    # Gin middleware
+│   │   ├── services/      # Business logic
+│   │   └── realtime/      # Live update transport
+│   ├── .env.example
+│   └── go.mod
+├── AGENTS.md              # Engineering guidelines for contributors
+└── .gitignore
+```
+
+Frontend and backend are independent projects. Each has its own dependencies
+and tooling, and neither imports code from the other.
+
+## Prerequisites
+
+- Go 1.27 or newer
+- Node.js 22 or newer and npm
+- MongoDB
+- Redis
+
+## Backend
+
+```bash
+cd backend
+cp .env.example .env     # document local values; do not commit .env
+go mod download
+go run ./cmd/server
+```
+
+The API listens on `http://localhost:8080` by default. A `GET /health` endpoint
+returns the service status.
+
+Configuration is read from process environment variables. Load your local
+values with your preferred env tooling, or export them in the shell. See
+`backend/.env.example` for the available variables.
+
+## Frontend
+
+```bash
+cd frontend
+npm install
+npm run dev
+```
+
+The Vite dev server runs at `http://localhost:5173`.
+
+Other commands:
+
+```bash
+npm run build    # production build
+npm run lint     # lint with oxlint
+npm run preview  # preview the production build
+```
+
+## Development guidelines
+
+See [AGENTS.md](AGENTS.md) for the engineering conventions that apply to this
+repository, including layered backend structure, server-side validation, and
+secret handling.
