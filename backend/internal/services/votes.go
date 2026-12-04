@@ -55,6 +55,7 @@ type VoteCountStore interface {
 	IncrementOptions(ctx context.Context, pollID string, optionIDs []string) (map[string]int64, error)
 	RollbackVote(ctx context.Context, pollID, voterKey string, optionIDs []string) error
 	Publish(ctx context.Context, pollID string, payload []byte) error
+	ViewerCount(ctx context.Context, pollID string) (int64, error)
 }
 
 // VoteRateLimiter limits how many votes a client may attempt.
@@ -100,9 +101,11 @@ type VoteResult struct {
 
 // voteUpdate is the realtime payload published to poll:{id}.
 type voteUpdate struct {
+	Type       string           `json:"type"`
 	PollID     string           `json:"pollId"`
 	Counts     map[string]int64 `json:"counts"`
 	TotalVotes int64            `json:"totalVotes"`
+	Viewers    int64            `json:"viewers"`
 }
 
 // Vote validates a vote, claims the voter in Redis, increments the counts,
@@ -213,10 +216,17 @@ func (s *VoteService) Vote(ctx context.Context, input VoteInput) (*VoteResult, e
 
 	// Realtime delivery is best effort: the vote is already durable, so a
 	// publish failure must not make the client retry and hit "already voted".
+	viewers, err := s.counts.ViewerCount(ctx, result.PollID)
+	if err != nil {
+		log.Printf("votes: read viewer count: %v", err)
+		viewers = 0
+	}
 	payload, err := json.Marshal(voteUpdate{
+		Type:       "counts",
 		PollID:     result.PollID,
 		Counts:     result.Counts,
 		TotalVotes: result.TotalVotes,
+		Viewers:    viewers,
 	})
 	if err != nil {
 		log.Printf("votes: encode realtime update: %v", err)

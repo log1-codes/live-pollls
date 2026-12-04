@@ -13,6 +13,7 @@ const (
 	pollCountsKeyFormat = "poll:%s:counts"
 	pollVotersKeyFormat = "poll:%s:voters"
 	pollChannelFormat   = "poll:%s"
+	pollViewersKeyFmt   = "poll:%s:viewers"
 )
 
 // rollbackVoteScript removes a voter and undoes its option increments only when
@@ -47,8 +48,13 @@ func pollVotersKey(pollID string) string {
 	return fmt.Sprintf(pollVotersKeyFormat, pollID)
 }
 
-func pollChannel(pollID string) string {
+// PollChannel returns the Redis pub/sub channel for a poll.
+func PollChannel(pollID string) string {
 	return fmt.Sprintf(pollChannelFormat, pollID)
+}
+
+func pollChannel(pollID string) string {
+	return PollChannel(pollID)
 }
 
 // Initialize creates the counts hash with a zero for every option.
@@ -150,6 +156,21 @@ func (s *PollCountStore) Publish(ctx context.Context, pollID string, payload []b
 	return nil
 }
 
+// ViewerCount returns the current live viewer count for a poll.
+func (s *PollCountStore) ViewerCount(ctx context.Context, pollID string) (int64, error) {
+	count, err := s.client.Get(ctx, fmt.Sprintf(pollViewersKeyFmt, pollID)).Int64()
+	if errors.Is(err, redis.Nil) {
+		return 0, nil
+	}
+	if err != nil {
+		return 0, fmt.Errorf("read poll viewers: %w", err)
+	}
+	if count < 0 {
+		return 0, nil
+	}
+	return count, nil
+}
+
 // Totals returns the total vote count for each poll ID.
 func (s *PollCountStore) Totals(ctx context.Context, pollIDs []string) (map[string]int64, error) {
 	totals := make(map[string]int64, len(pollIDs))
@@ -187,9 +208,14 @@ func (s *PollCountStore) Totals(ctx context.Context, pollIDs []string) (map[stri
 	return totals, nil
 }
 
-// Delete removes a poll's Redis keys: counts and voter claims.
+// Delete removes a poll's Redis keys: counts, voters, and viewer counter.
 func (s *PollCountStore) Delete(ctx context.Context, pollID string) error {
-	if err := s.client.Del(ctx, pollCountsKey(pollID), pollVotersKey(pollID)).Err(); err != nil {
+	if err := s.client.Del(
+		ctx,
+		pollCountsKey(pollID),
+		pollVotersKey(pollID),
+		fmt.Sprintf(pollViewersKeyFmt, pollID),
+	).Err(); err != nil {
 		return fmt.Errorf("delete poll counts: %w", err)
 	}
 	return nil

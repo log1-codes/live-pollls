@@ -208,15 +208,36 @@ After a successful vote the full update is published to the Redis channel
 
 ```json
 {
+  "type": "counts",
   "pollId": "<poll-id>",
   "counts": { "<option-id>": 1 },
-  "totalVotes": 1
+  "totalVotes": 1,
+  "viewers": 2
 }
 ```
 
 Vote errors use `400 invalid_poll_id`, `400 invalid_voter_id`,
 `404 poll_not_found`, `409 poll_closed`, `409 poll_expired`,
 `409 already_voted`, and `429 rate_limited`.
+
+### Realtime
+
+`GET /ws/polls/:id` upgrades to a WebSocket. The origin is checked against
+`CORS_ORIGIN`. On connect the server sends the current counts immediately:
+
+```json
+{"type":"counts","pollId":"...","counts":{"<option-id>":0},"totalVotes":0,"viewers":1}
+```
+
+The server also broadcasts:
+
+- `{"type":"counts",...}` when a vote is recorded (published via Redis Pub/Sub on `poll:{id}`).
+- `{"type":"viewers","pollId":"...","viewers":N}` when watchers join/leave.
+
+The hub keeps one Redis subscription per poll, shared by all local clients, and
+closes it when the last client disconnects. Viewer counts are tracked in Redis
+(`poll:{id}:viewers`) so counts are shared across instances. The server sends
+WebSocket ping frames and closes idle/dead connections (pong timeout).
 
 ### Health check
 

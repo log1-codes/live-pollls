@@ -19,6 +19,7 @@ import (
 	"live-poll/backend/internal/handlers"
 	"live-poll/backend/internal/httpx"
 	"live-poll/backend/internal/middleware"
+	"live-poll/backend/internal/realtime"
 	"live-poll/backend/internal/services"
 )
 
@@ -92,11 +93,15 @@ func run() error {
 	)
 	voteHandler := handlers.NewVoteHandler(voteService)
 
+	realtimeHub := realtime.NewHub(redisClient, pollCountStore, db.NewPollViewerStore(redisClient))
+	realtimeHandler := handlers.NewRealtimeHandler(realtimeHub, pollService, cfg.CORSOrigin)
+
 	router := gin.New()
 	router.Use(gin.Logger(), middleware.Recovery(), middleware.CORS(cfg.CORSOrigin))
 
 	healthHandler := handlers.NewHealthHandler(mongoClient, redisClient)
 	router.GET("/health", healthHandler.Check)
+	router.GET("/ws/polls/:id", realtimeHandler.Watch)
 	router.NoRoute(func(c *gin.Context) {
 		httpx.RespondError(c, http.StatusNotFound, "not_found", "route not found")
 	})

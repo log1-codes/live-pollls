@@ -33,7 +33,8 @@ type fakeVoteCounts struct {
 	voters map[string]map[string]bool
 	counts map[string]map[string]int64
 	// published stores the last payload per poll channel.
-	published map[string][]byte
+	published    map[string][]byte
+	viewerCounts map[string]int64
 
 	claimErr     error
 	incrementErr error
@@ -42,9 +43,10 @@ type fakeVoteCounts struct {
 
 func newFakeVoteCounts() *fakeVoteCounts {
 	return &fakeVoteCounts{
-		voters:    make(map[string]map[string]bool),
-		counts:    make(map[string]map[string]int64),
-		published: make(map[string][]byte),
+		voters:       make(map[string]map[string]bool),
+		counts:       make(map[string]map[string]int64),
+		published:    make(map[string][]byte),
+		viewerCounts: make(map[string]int64),
 	}
 }
 
@@ -102,6 +104,10 @@ func (f *fakeVoteCounts) Publish(_ context.Context, pollID string, payload []byt
 	}
 	f.published[pollID] = append([]byte(nil), payload...)
 	return nil
+}
+
+func (f *fakeVoteCounts) ViewerCount(_ context.Context, pollID string) (int64, error) {
+	return f.viewerCounts[pollID], nil
 }
 
 type fakeVoteLimiter struct {
