@@ -1,0 +1,20 @@
+# VCS / editor
+.git
+.gitignore
+.vscode
+.idea
+
+# Local env and secrets
+.env
+.env.*
+!.env.example
+
+# Build artifacts / temp
+bin/
+dist/
+tmp/
+*.log
+
+# OS junk
+.DS_Store
+Thumbs.db
