@@ -23,6 +23,7 @@ backend/
     ├── db/                  # MongoDB and Redis clients
     ├── models/              # Domain types
     ├── handlers/            # HTTP request/response handling
+    ├── httpx/               # Shared HTTP response helpers
     ├── middleware/          # Cross-cutting Gin middleware
     ├── services/            # Business logic
     └── realtime/            # Live updates (WebSockets, Redis pub/sub)

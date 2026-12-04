@@ -17,7 +17,9 @@ import (
 	"live-poll/backend/internal/config"
 	"live-poll/backend/internal/db"
 	"live-poll/backend/internal/handlers"
+	"live-poll/backend/internal/httpx"
 	"live-poll/backend/internal/middleware"
+	"live-poll/backend/internal/services"
 )
 
 const shutdownTimeout = 10 * time.Second
@@ -56,11 +58,33 @@ func run() error {
 		}
 	}()
 
+	userRepository := db.NewUserRepository(mongoClient, cfg.MongoDB)
+	indexCtx, cancelIndex := context.WithTimeout(context.Background(), 5*time.Second)
+	if err := userRepository.EnsureIndexes(indexCtx); err != nil {
+		// Keep serving so /health can report the outage; Create retries index
+		// creation before inserting the first user.
+		log.Printf("warning: could not ensure user indexes at startup: %v", err)
+	}
+	cancelIndex()
+
+	tokens := services.NewTokenService(cfg.JWTSecret)
+	authService := services.NewAuthService(userRepository, tokens)
+	authHandler := handlers.NewAuthHandler(authService)
+
 	router := gin.New()
-	router.Use(gin.Logger(), gin.Recovery(), middleware.CORS(cfg.CORSOrigin))
+	router.Use(gin.Logger(), middleware.Recovery(), middleware.CORS(cfg.CORSOrigin))
 
 	healthHandler := handlers.NewHealthHandler(mongoClient, redisClient)
 	router.GET("/health", healthHandler.Check)
+	router.NoRoute(func(c *gin.Context) {
+		httpx.RespondError(c, http.StatusNotFound, "not_found", "route not found")
+	})
+
+	api := router.Group("/api")
+	auth := api.Group("/auth")
+	auth.POST("/signup", authHandler.Signup)
+	auth.POST("/login", authHandler.Login)
+	auth.GET("/me", middleware.AuthRequired(tokens), authHandler.Me)
 
 	server := &http.Server{
 		Addr:              ":" + cfg.Port,

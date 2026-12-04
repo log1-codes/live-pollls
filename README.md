@@ -73,6 +73,57 @@ when present, without overriding variables already set in the environment.
 See `backend/.env.example` for example values. Generate a real JWT secret with
 `openssl rand -hex 32`.
 
+### Authentication
+
+| Method | Path              | Auth   | Description                          |
+| ------ | ----------------- | ------ | ------------------------------------ |
+| `POST` | `/api/auth/signup`| No     | Create an account and receive a token |
+| `POST` | `/api/auth/login` | No     | Log in and receive a token           |
+| `GET`  | `/api/auth/me`    | Bearer | Return the authenticated user        |
+
+Signup and login accept:
+
+```json
+{
+  "name": "Alice",
+  "email": "alice@example.com",
+  "password": "password123"
+}
+```
+
+`name` must be 2–50 characters, `email` must be valid, and `password` must be at
+least 8 characters. Signup returns `201`; login returns `200`. Both return the
+public user and a JWT valid for 24 hours:
+
+```json
+{
+  "token": "<jwt>",
+  "user": {
+    "id": "<mongo-object-id>",
+    "name": "Alice",
+    "email": "alice@example.com",
+    "createdAt": "2026-01-01T00:00:00Z"
+  }
+}
+```
+
+Send the token to protected routes as `Authorization: Bearer <jwt>`. Emails are
+normalized to lowercase and enforced unique with a MongoDB index.
+
+Errors use a consistent envelope:
+
+```json
+{
+  "error": {
+    "code": "validation_error",
+    "message": "invalid input",
+    "fields": {
+      "password": "password must be at least 8 characters"
+    }
+  }
+}
+```
+
 ### Health check
 
 `GET /health` pings MongoDB and Redis and returns `200` when both are reachable:
