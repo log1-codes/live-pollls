@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from 'react'
 import { Link } from 'react-router-dom'
 import api from '../api/client'
 import { useAuth } from '../context/useAuth'
+import { useToast } from '../hooks/useToast'
 
 function pollShareUrl(pollId) {
   return `${window.location.origin}/poll/${pollId}`
@@ -16,6 +17,7 @@ function formatDate(value) {
 
 export default function Dashboard() {
   const { user, logout } = useAuth()
+  const { showToast } = useToast()
   const [polls, setPolls] = useState([])
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
@@ -58,6 +60,7 @@ export default function Dashboard() {
     try {
       await navigator.clipboard.writeText(url)
       setCopiedId(pollId)
+      showToast('Poll link copied.', 'success')
       setTimeout(() => setCopiedId((current) => (current === pollId ? null : current)), 2000)
     } catch {
       const input = document.createElement('input')
@@ -67,6 +70,7 @@ export default function Dashboard() {
       document.execCommand('copy')
       document.body.removeChild(input)
       setCopiedId(pollId)
+      showToast('Poll link copied.', 'success')
       setTimeout(() => setCopiedId((current) => (current === pollId ? null : current)), 2000)
     }
   }
@@ -80,8 +84,11 @@ export default function Dashboard() {
       setPolls((current) =>
         current.map((poll) => (poll.id === pollId ? { ...poll, ...updated, isClosed: true } : poll)),
       )
+      showToast('Poll closed.', 'success')
     } catch (err) {
-      setActionError(err.message || 'Unable to close poll.')
+      const message = err.message || 'Unable to close poll.'
+      setActionError(message)
+      showToast(message, 'error')
     } finally {
       setBusyId(null)
     }
@@ -96,8 +103,11 @@ export default function Dashboard() {
     try {
       await api.delete(`/api/polls/${pollId}`)
       setPolls((current) => current.filter((poll) => poll.id !== pollId))
+      showToast('Poll deleted.', 'success')
     } catch (err) {
-      setActionError(err.message || 'Unable to delete poll.')
+      const message = err.message || 'Unable to delete poll.'
+      setActionError(message)
+      showToast(message, 'error')
     } finally {
       setBusyId(null)
     }
@@ -175,11 +185,22 @@ export default function Dashboard() {
           ) : null}
 
           {loading ? (
-            <div className="flex items-center justify-center px-6 py-16">
-              <div className="flex items-center gap-3 text-sm text-zinc-400">
-                <span className="h-4 w-4 animate-spin rounded-full border-2 border-zinc-700 border-t-violet-400" />
-                Loading polls...
-              </div>
+            <div className="divide-y divide-zinc-800/80 animate-pulse">
+              {[1, 2, 3].map((item) => (
+                <div key={item} className="px-6 py-5">
+                  <div className="flex gap-2">
+                    <div className="h-6 w-16 rounded-full bg-zinc-800" />
+                    <div className="h-6 w-24 rounded-full bg-zinc-800" />
+                  </div>
+                  <div className="mt-4 h-5 w-2/3 rounded bg-zinc-800" />
+                  <div className="mt-3 h-4 w-48 rounded bg-zinc-800/80" />
+                  <div className="mt-4 flex gap-2">
+                    <div className="h-9 w-24 rounded-lg bg-zinc-800" />
+                    <div className="h-9 w-16 rounded-lg bg-zinc-800" />
+                    <div className="h-9 w-16 rounded-lg bg-zinc-800" />
+                  </div>
+                </div>
+              ))}
             </div>
           ) : error ? (
             <div className="px-6 py-10">

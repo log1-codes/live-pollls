@@ -1,8 +1,10 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { Link, useLocation, useParams } from 'react-router-dom'
+import { QRCodeSVG } from 'qrcode.react'
 import api from '../api/client'
 import { useAuth } from '../context/useAuth'
 import { useLivePoll } from '../hooks/useLivePoll'
+import { useToast } from '../hooks/useToast'
 
 const VOTER_ID_KEY = 'live_poll_voter_id'
 
@@ -71,10 +73,49 @@ function StatusBadge({ status }) {
   )
 }
 
+function PollSkeleton() {
+  return (
+    <div className="space-y-6 animate-pulse">
+      <div>
+        <div className="flex gap-2">
+          <div className="h-6 w-16 rounded-full bg-zinc-800" />
+          <div className="h-6 w-24 rounded-full bg-zinc-800" />
+          <div className="h-6 w-24 rounded-full bg-zinc-800" />
+        </div>
+        <div className="mt-5 h-9 w-3/4 rounded-lg bg-zinc-800" />
+        <div className="mt-3 h-4 w-48 rounded bg-zinc-800/80" />
+      </div>
+      <div className="rounded-2xl border border-zinc-800/80 bg-zinc-900/50 p-6 space-y-4">
+        <div className="h-4 w-28 rounded bg-zinc-800" />
+        {[1, 2, 3].map((item) => (
+          <div key={item} className="rounded-xl border border-zinc-800 bg-zinc-950/40 p-4">
+            <div className="mb-3 flex justify-between gap-4">
+              <div className="h-4 w-40 rounded bg-zinc-800" />
+              <div className="h-4 w-16 rounded bg-zinc-800" />
+            </div>
+            <div className="h-3 rounded-full bg-zinc-800" />
+          </div>
+        ))}
+      </div>
+      <div className="rounded-2xl border border-zinc-800/80 bg-zinc-900/50 p-6">
+        <div className="h-4 w-28 rounded bg-zinc-800" />
+        <div className="mt-4 flex gap-4">
+          <div className="h-28 w-28 rounded-xl bg-zinc-800" />
+          <div className="flex-1 space-y-3">
+            <div className="h-4 w-full rounded bg-zinc-800" />
+            <div className="h-11 w-full rounded-xl bg-zinc-800" />
+          </div>
+        </div>
+      </div>
+    </div>
+  )
+}
+
 export default function Poll() {
   const { id } = useParams()
   const location = useLocation()
-  const { isAuthenticated } = useAuth()
+  const { isAuthenticated, user } = useAuth()
+  const { showToast } = useToast()
   const created = Boolean(location.state?.created)
 
   const [poll, setPoll] = useState(location.state?.poll || null)
@@ -87,6 +128,15 @@ export default function Poll() {
   const [submitting, setSubmitting] = useState(false)
   const [voteError, setVoteError] = useState('')
   const [copied, setCopied] = useState(false)
+  const [closing, setClosing] = useState(false)
+  const createdToastRef = useRef(false)
+
+  useEffect(() => {
+    if (created && !createdToastRef.current) {
+      createdToastRef.current = true
+      showToast('Poll created. Share it with your audience.', 'success')
+    }
+  }, [created, showToast])
 
   const { counts: liveCounts, totalVotes: liveTotal, viewers, status: wsStatus } = useLivePoll(poll ? id : null)
 
@@ -99,6 +149,18 @@ export default function Poll() {
   const expired = isExpired(poll)
   const closed = Boolean(poll?.isClosed) || expired
   const showResults = hasVoted || closed
+  const isOwner = Boolean(isAuthenticated && user?.id && poll?.creatorId && user.id === poll.creatorId)
+
+  const leadingOptionIds = useMemo(() => {
+    if (!poll?.options?.length || totalVotes <= 0) return new Set()
+    let max = 0
+    for (const option of poll.options) {
+      const count = counts[option.id] || 0
+      if (count > max) max = count
+    }
+    if (max <= 0) return new Set()
+    return new Set(poll.options.filter((option) => (counts[option.id] || 0) === max).map((option) => option.id))
+  }, [poll, counts, totalVotes])
 
   useEffect(() => {
     // oxlint-disable-next-line react/set-state-in-effect -- reset per-poll local UI state
@@ -166,11 +228,13 @@ export default function Poll() {
       setHasVoted(true)
       if (response.data?.counts) setInitialCounts(response.data.counts)
       if (typeof response.data?.totalVotes === 'number') setInitialTotal(response.data.totalVotes)
+      showToast('Vote counted.', 'success')
     } catch (err) {
       if (err.code === 'already_voted') {
         markVotedLocally(id)
         setHasVoted(true)
         setVoteError('')
+        showToast('You have already voted on this poll.', 'info')
         return
       }
       if (err.code === 'poll_closed' || err.code === 'poll_expired') {
@@ -184,7 +248,9 @@ export default function Poll() {
           // ignore refresh failure; show the original error
         }
       }
-      setVoteError(err.message || 'Unable to submit your vote.')
+      const message = err.message || 'Unable to submit your vote.'
+      setVoteError(message)
+      showToast(message, 'error')
     } finally {
       setSubmitting(false)
     }
@@ -194,6 +260,7 @@ export default function Poll() {
     try {
       await navigator.clipboard.writeText(shareUrl)
       setCopied(true)
+      showToast('Poll link copied.', 'success')
       setTimeout(() => setCopied(false), 2000)
     } catch {
       const input = document.createElement('input')
@@ -203,7 +270,23 @@ export default function Poll() {
       document.execCommand('copy')
       document.body.removeChild(input)
       setCopied(true)
+      showToast('Poll link copied.', 'success')
       setTimeout(() => setCopied(false), 2000)
+    }
+  }
+
+  async function closePoll() {
+    if (!poll || poll.isClosed) return
+    setClosing(true)
+    try {
+      const response = await api.patch(`/api/polls/${poll.id}/close`)
+      const updated = response.data?.poll || {}
+      setPoll((current) => ({ ...current, ...updated, isClosed: true }))
+      showToast('Poll closed.', 'success')
+    } catch (err) {
+      showToast(err.message || 'Unable to close poll.', 'error')
+    } finally {
+      setClosing(false)
     }
   }
 
@@ -241,12 +324,7 @@ export default function Poll() {
         ) : null}
 
         {loading ? (
-          <div className="flex min-h-[40vh] items-center justify-center">
-            <div className="flex items-center gap-3 text-sm text-zinc-400">
-              <span className="h-4 w-4 animate-spin rounded-full border-2 border-zinc-700 border-t-violet-400" />
-              Loading poll...
-            </div>
-          </div>
+          <PollSkeleton />
         ) : loadError ? (
           <div className="rounded-2xl border border-red-500/20 bg-red-500/10 p-6">
             <h1 className="text-lg font-semibold text-white">Could not load poll</h1>
@@ -257,24 +335,37 @@ export default function Poll() {
           </div>
         ) : poll ? (
           <div className="space-y-6">
-            <div>
-              <div className="flex flex-wrap items-center gap-2">
-                <span className={`inline-flex items-center rounded-full px-2.5 py-1 text-xs font-medium ring-1 ${closed ? 'bg-zinc-800 text-zinc-300 ring-zinc-700/50' : 'bg-emerald-500/10 text-emerald-300 ring-emerald-500/20'}`}>
-                  {poll.isClosed ? 'Closed' : expired ? 'Expired' : 'Open'}
-                </span>
-                <span className="inline-flex items-center rounded-full bg-zinc-800 px-2.5 py-1 text-xs font-medium text-zinc-300">
-                  {poll.allowMultiple ? 'Multiple choice' : 'Single choice'}
-                </span>
-                <span className="inline-flex items-center rounded-full bg-zinc-800 px-2.5 py-1 text-xs font-medium text-zinc-300">
-                  {viewers} watching
-                </span>
+            <div className="flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">
+              <div>
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className={`inline-flex items-center rounded-full px-2.5 py-1 text-xs font-medium ring-1 ${closed ? 'bg-zinc-800 text-zinc-300 ring-zinc-700/50' : 'bg-emerald-500/10 text-emerald-300 ring-emerald-500/20'}`}>
+                    {poll.isClosed ? 'Closed' : expired ? 'Expired' : 'Open'}
+                  </span>
+                  <span className="inline-flex items-center rounded-full bg-zinc-800 px-2.5 py-1 text-xs font-medium text-zinc-300">
+                    {poll.allowMultiple ? 'Multiple choice' : 'Single choice'}
+                  </span>
+                  <span className="inline-flex items-center rounded-full bg-zinc-800 px-2.5 py-1 text-xs font-medium text-zinc-300">
+                    {viewers} watching
+                  </span>
+                </div>
+
+                <h1 className="mt-4 text-3xl font-semibold tracking-tight text-white">{poll.question}</h1>
+                <p className="mt-2 text-sm text-zinc-400">
+                  {totalVotes} {totalVotes === 1 ? 'vote' : 'votes'}
+                  {poll.expiresAt ? <span> · {expired ? 'Expired' : 'Expires'} {formatExpiry(poll.expiresAt)}</span> : null}
+                </p>
               </div>
 
-              <h1 className="mt-4 text-3xl font-semibold tracking-tight text-white">{poll.question}</h1>
-              <p className="mt-2 text-sm text-zinc-400">
-                {totalVotes} {totalVotes === 1 ? 'vote' : 'votes'}
-                {poll.expiresAt ? <span> · {expired ? 'Expired' : 'Expires'} {formatExpiry(poll.expiresAt)}</span> : null}
-              </p>
+              {isOwner && !poll.isClosed ? (
+                <button
+                  type="button"
+                  onClick={closePoll}
+                  disabled={closing}
+                  className="inline-flex items-center justify-center self-start rounded-xl border border-amber-500/30 bg-amber-500/10 px-4 py-2.5 text-sm font-medium text-amber-200 transition hover:bg-amber-500/15 disabled:cursor-not-allowed disabled:opacity-60"
+                >
+                  {closing ? 'Closing...' : 'Close poll'}
+                </button>
+              ) : null}
             </div>
 
             {closed && !hasVoted ? (
@@ -306,17 +397,36 @@ export default function Poll() {
                   const selectedOption = selected.includes(option.id)
 
                   if (showResults) {
+                    const isLeader = leadingOptionIds.has(option.id)
                     return (
-                      <div key={option.id} className="rounded-xl border border-zinc-800 bg-zinc-950/40 p-4">
+                      <div
+                        key={option.id}
+                        className={`rounded-xl border p-4 transition ${
+                          isLeader
+                            ? 'border-violet-500/40 bg-violet-500/10'
+                            : 'border-zinc-800 bg-zinc-950/40'
+                        }`}
+                      >
                         <div className="mb-2 flex items-center justify-between gap-4 text-sm">
-                          <span className="font-medium text-zinc-200">{option.text}</span>
+                          <div className="flex min-w-0 items-center gap-2">
+                            <span className={`truncate font-medium ${isLeader ? 'text-white' : 'text-zinc-200'}`}>
+                              {option.text}
+                            </span>
+                            {isLeader ? (
+                              <span className="inline-flex shrink-0 items-center rounded-full bg-violet-500/20 px-2 py-0.5 text-[11px] font-medium text-violet-300">
+                                Leading
+                              </span>
+                            ) : null}
+                          </div>
                           <span className="shrink-0 tabular-nums text-zinc-400">
                             {percent}% <span className="text-zinc-500">({count})</span>
                           </span>
                         </div>
                         <div className="h-3 overflow-hidden rounded-full bg-zinc-800" aria-hidden="true">
                           <div
-                            className="h-full rounded-full bg-violet-500 transition-[width] duration-700 ease-out"
+                            className={`h-full rounded-full transition-[width] duration-700 ease-out ${
+                              isLeader ? 'bg-violet-400' : 'bg-violet-500/70'
+                            }`}
                             style={{ width: `${percent}%` }}
                           />
                         </div>
@@ -374,23 +484,30 @@ export default function Poll() {
             </section>
 
             <section className="rounded-2xl border border-zinc-800/80 bg-zinc-900/50 p-6">
-              <h2 className="text-sm font-medium text-zinc-200">Share this poll</h2>
-              <p className="mt-1 text-xs text-zinc-500">Anyone with this link can open the poll and vote.</p>
-              <div className="mt-4 flex flex-col gap-3 sm:flex-row">
-                <input
-                  type="text"
-                  readOnly
-                  value={shareUrl}
-                  className="w-full rounded-xl border border-zinc-700 bg-zinc-950/60 px-4 py-3 text-sm text-zinc-200 outline-none"
-                  aria-label="Shareable poll link"
-                />
-                <button
-                  type="button"
-                  onClick={copyLink}
-                  className="inline-flex items-center justify-center rounded-xl border border-zinc-700 bg-zinc-950 px-4 py-3 text-sm font-semibold text-zinc-100 transition hover:bg-zinc-800 sm:shrink-0"
-                >
-                  {copied ? 'Copied!' : 'Copy link'}
-                </button>
+              <div className="flex flex-col gap-5 sm:flex-row sm:items-start">
+                <div className="shrink-0 self-start rounded-xl border border-zinc-800 bg-white p-3">
+                  <QRCodeSVG value={shareUrl} size={112} bgColor="#ffffff" fgColor="#09090b" level="M" />
+                </div>
+                <div className="min-w-0 flex-1">
+                  <h2 className="text-sm font-medium text-zinc-200">Share this poll</h2>
+                  <p className="mt-1 text-xs text-zinc-500">Scan the QR code or copy the link to invite voters.</p>
+                  <div className="mt-4 flex flex-col gap-3 sm:flex-row">
+                    <input
+                      type="text"
+                      readOnly
+                      value={shareUrl}
+                      className="w-full rounded-xl border border-zinc-700 bg-zinc-950/60 px-4 py-3 text-sm text-zinc-200 outline-none"
+                      aria-label="Shareable poll link"
+                    />
+                    <button
+                      type="button"
+                      onClick={copyLink}
+                      className="inline-flex items-center justify-center rounded-xl border border-zinc-700 bg-zinc-950 px-4 py-3 text-sm font-semibold text-zinc-100 transition hover:bg-zinc-800 sm:shrink-0"
+                    >
+                      {copied ? 'Copied!' : 'Copy link'}
+                    </button>
+                  </div>
+                </div>
               </div>
             </section>
           </div>

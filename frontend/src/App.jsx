@@ -1,11 +1,13 @@
 import { BrowserRouter, Navigate, Route, Routes } from 'react-router-dom'
 import ProtectedRoute from './components/ProtectedRoute'
+import { ToastProvider } from './components/ToastProvider'
 import { AuthProvider } from './context/AuthContext'
 import { useAuth } from './context/useAuth'
 import CreatePoll from './pages/CreatePoll'
 import Dashboard from './pages/Dashboard'
 import Login from './pages/Login'
 import Poll from './pages/Poll'
+import NotFound from './pages/NotFound'
 import Signup from './pages/Signup'
 
 function PublicOnlyRoute({ children }) {
@@ -79,7 +81,7 @@ function AppRoutes() {
       />
       <Route path="/polls/:id" element={<Poll />} />
       <Route path="/poll/:id" element={<Poll />} />
-      <Route path="*" element={<Navigate to="/" replace />} />
+      <Route path="*" element={<NotFound />} />
     </Routes>
   )
 }
@@ -88,7 +90,9 @@ export default function App() {
   return (
     <BrowserRouter>
       <AuthProvider>
-        <AppRoutes />
+        <ToastProvider>
+          <AppRoutes />
+        </ToastProvider>
       </AuthProvider>
     </BrowserRouter>
   )
