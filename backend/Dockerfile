@@ -1,5 +1,5 @@
 # Build stage: compile a static Go binary.
-FROM golang:1.23-alpine AS builder
+FROM golang:1.26-alpine AS builder
 
 WORKDIR /app
 
@@ -8,16 +8,14 @@ RUN apk add --no-cache ca-certificates git
 
 # Download dependencies first for better layer caching.
 COPY go.mod go.sum ./
+ENV GOTOOLCHAIN=auto
 RUN go mod download
 
 # Copy the rest of the source and build.
 COPY . .
 
 # CGO disabled produces a static binary suitable for a minimal alpine image.
-# GOTOOLCHAIN=auto allows the builder to fetch the toolchain declared by go.mod.
-ENV CGO_ENABLED=0 \
-    GOOS=linux \
-    GOTOOLCHAIN=auto
+ENV CGO_ENABLED=0 GOOS=linux
 
 RUN go build -trimpath -ldflags="-s -w" -o /app/server ./cmd/server
 
