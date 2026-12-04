@@ -78,6 +78,7 @@ function AppRoutes() {
         }
       />
       <Route path="/polls/:id" element={<Poll />} />
+      <Route path="/poll/:id" element={<Poll />} />
       <Route path="*" element={<Navigate to="/" replace />} />
     </Routes>
   )

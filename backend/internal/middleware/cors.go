@@ -9,7 +9,7 @@ import (
 
 const (
 	allowMethods = "GET, POST, PUT, PATCH, DELETE, OPTIONS"
-	allowHeaders = "Authorization, Content-Type"
+	allowHeaders = "Authorization, Content-Type, X-Voter-ID"
 	maxAge       = "86400"
 )
 

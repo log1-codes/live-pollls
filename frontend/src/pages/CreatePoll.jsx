@@ -116,7 +116,7 @@ export default function CreatePoll() {
 
       const response = await api.post('/api/polls', payload)
       const poll = response.data.poll
-      navigate(`/polls/${poll.id}`, { replace: true, state: { created: true, poll } })
+      navigate(`/poll/${poll.id}`, { replace: true, state: { created: true, poll } })
     } catch (error) {
       const fields = error.fields || {}
       setFieldErrors(fields)
