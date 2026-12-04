@@ -124,6 +124,46 @@ Errors use a consistent envelope:
 }
 ```
 
+### Polls
+
+| Method   | Path                       | Auth   | Description                        |
+| -------- | -------------------------- | ------ | ---------------------------------- |
+| `POST`   | `/api/polls`               | Bearer | Create a poll                      |
+| `GET`    | `/api/polls/mine`          | Bearer | List your polls with total votes   |
+| `GET`    | `/api/polls/:id`           | No     | Get a poll and its current counts  |
+| `PATCH`  | `/api/polls/:id/close`     | Bearer | Close your poll                    |
+| `DELETE` | `/api/polls/:id`           | Bearer | Delete your poll and Redis counts  |
+
+Create a poll with a question and 2–10 option strings:
+
+```json
+{
+  "question": "Best language?",
+  "options": ["Go", "Rust", "TypeScript"],
+  "allowMultiple": false,
+  "expiresAt": "2026-06-01T12:00:00Z"
+}
+```
+
+Questions must be 3–200 characters, options 1–100 characters, and options
+must be unique after trimming. `expiresAt` is optional. Creating a poll
+initializes the Redis hash `poll:{id}:counts` with `0` for every option.
+
+Public poll responses include the poll, a map of option ID to count, and the
+total votes:
+
+```json
+{
+  "poll": { "id": "...", "question": "...", "options": [], "isClosed": false },
+  "counts": { "<option-id>": 0 },
+  "totalVotes": 0
+}
+```
+
+`GET /api/polls/mine` returns `{ "polls": [...] }`, with each poll including
+`totalVotes`. Closing and deleting require ownership; other users receive
+`403 forbidden`. Malformed poll IDs return `400 invalid_poll_id`.
+
 ### Health check
 
 `GET /health` pings MongoDB and Redis and returns `200` when both are reachable:

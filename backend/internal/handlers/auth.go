@@ -101,9 +101,8 @@ func (h *AuthHandler) Login(c *gin.Context) {
 
 // Me returns the authenticated user. It must run behind AuthRequired.
 func (h *AuthHandler) Me(c *gin.Context) {
-	value, exists := c.Get(httpx.UserIDContextKey)
-	userID, ok := value.(string)
-	if !exists || !ok || userID == "" {
+	userID, ok := authenticatedUserID(c)
+	if !ok {
 		httpx.RespondError(c, http.StatusUnauthorized, "unauthorized", "authentication required")
 		return
 	}

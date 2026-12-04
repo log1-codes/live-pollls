@@ -9,4 +9,7 @@ var (
 
 	// ErrEmailTaken indicates that the unique email index rejected a user.
 	ErrEmailTaken = errors.New("email already registered")
+
+	// ErrPollNotFound indicates that no poll matched the lookup.
+	ErrPollNotFound = errors.New("poll not found")
 )

@@ -59,17 +59,25 @@ func run() error {
 	}()
 
 	userRepository := db.NewUserRepository(mongoClient, cfg.MongoDB)
+	pollRepository := db.NewPollRepository(mongoClient, cfg.MongoDB)
+
 	indexCtx, cancelIndex := context.WithTimeout(context.Background(), 5*time.Second)
 	if err := userRepository.EnsureIndexes(indexCtx); err != nil {
-		// Keep serving so /health can report the outage; Create retries index
-		// creation before inserting the first user.
+		// Keep serving so /health can report the outage; repository writes
+		// retry index creation before inserting.
 		log.Printf("warning: could not ensure user indexes at startup: %v", err)
+	}
+	if err := pollRepository.EnsureIndexes(indexCtx); err != nil {
+		log.Printf("warning: could not ensure poll indexes at startup: %v", err)
 	}
 	cancelIndex()
 
 	tokens := services.NewTokenService(cfg.JWTSecret)
 	authService := services.NewAuthService(userRepository, tokens)
 	authHandler := handlers.NewAuthHandler(authService)
+
+	pollService := services.NewPollService(pollRepository, db.NewPollCountStore(redisClient))
+	pollHandler := handlers.NewPollHandler(pollService)
 
 	router := gin.New()
 	router.Use(gin.Logger(), middleware.Recovery(), middleware.CORS(cfg.CORSOrigin))
@@ -85,6 +93,13 @@ func run() error {
 	auth.POST("/signup", authHandler.Signup)
 	auth.POST("/login", authHandler.Login)
 	auth.GET("/me", middleware.AuthRequired(tokens), authHandler.Me)
+
+	polls := api.Group("/polls")
+	polls.POST("", middleware.AuthRequired(tokens), pollHandler.Create)
+	polls.GET("/mine", middleware.AuthRequired(tokens), pollHandler.Mine)
+	polls.GET("/:id", pollHandler.Get)
+	polls.PATCH("/:id/close", middleware.AuthRequired(tokens), pollHandler.Close)
+	polls.DELETE("/:id", middleware.AuthRequired(tokens), pollHandler.Delete)
 
 	server := &http.Server{
 		Addr:              ":" + cfg.Port,
