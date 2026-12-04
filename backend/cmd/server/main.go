@@ -60,6 +60,7 @@ func run() error {
 
 	userRepository := db.NewUserRepository(mongoClient, cfg.MongoDB)
 	pollRepository := db.NewPollRepository(mongoClient, cfg.MongoDB)
+	voteRepository := db.NewVoteRepository(mongoClient, cfg.MongoDB)
 
 	indexCtx, cancelIndex := context.WithTimeout(context.Background(), 5*time.Second)
 	if err := userRepository.EnsureIndexes(indexCtx); err != nil {
@@ -70,14 +71,26 @@ func run() error {
 	if err := pollRepository.EnsureIndexes(indexCtx); err != nil {
 		log.Printf("warning: could not ensure poll indexes at startup: %v", err)
 	}
+	if err := voteRepository.EnsureIndexes(indexCtx); err != nil {
+		log.Printf("warning: could not ensure vote indexes at startup: %v", err)
+	}
 	cancelIndex()
 
 	tokens := services.NewTokenService(cfg.JWTSecret)
 	authService := services.NewAuthService(userRepository, tokens)
 	authHandler := handlers.NewAuthHandler(authService)
 
-	pollService := services.NewPollService(pollRepository, db.NewPollCountStore(redisClient))
+	pollCountStore := db.NewPollCountStore(redisClient)
+	pollService := services.NewPollService(pollRepository, pollCountStore)
 	pollHandler := handlers.NewPollHandler(pollService)
+
+	voteService := services.NewVoteService(
+		pollRepository,
+		pollCountStore,
+		voteRepository,
+		db.NewRateLimiter(redisClient),
+	)
+	voteHandler := handlers.NewVoteHandler(voteService)
 
 	router := gin.New()
 	router.Use(gin.Logger(), middleware.Recovery(), middleware.CORS(cfg.CORSOrigin))
@@ -98,6 +111,7 @@ func run() error {
 	polls.POST("", middleware.AuthRequired(tokens), pollHandler.Create)
 	polls.GET("/mine", middleware.AuthRequired(tokens), pollHandler.Mine)
 	polls.GET("/:id", pollHandler.Get)
+	polls.POST("/:id/vote", middleware.OptionalAuth(tokens), voteHandler.Vote)
 	polls.PATCH("/:id/close", middleware.AuthRequired(tokens), pollHandler.Close)
 	polls.DELETE("/:id", middleware.AuthRequired(tokens), pollHandler.Delete)
 

@@ -9,7 +9,25 @@ import (
 	"github.com/redis/go-redis/v9"
 )
 
-const pollCountsKeyFormat = "poll:%s:counts"
+const (
+	pollCountsKeyFormat = "poll:%s:counts"
+	pollVotersKeyFormat = "poll:%s:voters"
+	pollChannelFormat   = "poll:%s"
+)
+
+// rollbackVoteScript removes a voter and undoes its option increments only when
+// the voter was still claimed. The SREM guard makes rollback idempotent so a
+// retried cleanup cannot decrement counts twice.
+var rollbackVoteScript = redis.NewScript(`
+local removed = redis.call('SREM', KEYS[1], ARGV[1])
+if removed == 0 then
+  return 0
+end
+for i = 2, #ARGV do
+  redis.call('HINCRBY', KEYS[2], ARGV[i], -1)
+end
+return 1
+`)
 
 // PollCountStore reads and writes live poll counts in Redis.
 type PollCountStore struct {
@@ -23,6 +41,14 @@ func NewPollCountStore(client *redis.Client) *PollCountStore {
 
 func pollCountsKey(pollID string) string {
 	return fmt.Sprintf(pollCountsKeyFormat, pollID)
+}
+
+func pollVotersKey(pollID string) string {
+	return fmt.Sprintf(pollVotersKeyFormat, pollID)
+}
+
+func pollChannel(pollID string) string {
+	return fmt.Sprintf(pollChannelFormat, pollID)
 }
 
 // Initialize creates the counts hash with a zero for every option.
@@ -49,6 +75,79 @@ func (s *PollCountStore) Counts(ctx context.Context, pollID string) (map[string]
 		return nil, fmt.Errorf("read poll counts: %w", err)
 	}
 	return parseCounts(values)
+}
+
+// ClaimVoter atomically records a voter in the poll's voters set. It returns
+// false when the voter was already a member, which is how duplicate votes are
+// rejected under concurrency.
+func (s *PollCountStore) ClaimVoter(ctx context.Context, pollID, voterKey string) (bool, error) {
+	added, err := s.client.SAdd(ctx, pollVotersKey(pollID), voterKey).Result()
+	if err != nil {
+		return false, fmt.Errorf("claim poll voter: %w", err)
+	}
+	return added == 1, nil
+}
+
+// ReleaseVoter removes a voter claim without touching counts. It is used when
+// increments failed and may not have been applied.
+func (s *PollCountStore) ReleaseVoter(ctx context.Context, pollID, voterKey string) error {
+	if err := s.client.SRem(ctx, pollVotersKey(pollID), voterKey).Err(); err != nil {
+		return fmt.Errorf("release poll voter: %w", err)
+	}
+	return nil
+}
+
+// IncrementOptions adds one to each option's count and returns the poll's full
+// updated counts. The increments and the read share one MULTI/EXEC transaction,
+// so the returned counts are never stale and a failure cannot leave the caller
+// unsure whether the increments were applied.
+func (s *PollCountStore) IncrementOptions(ctx context.Context, pollID string, optionIDs []string) (map[string]int64, error) {
+	countsKey := pollCountsKey(pollID)
+
+	var read *redis.MapStringStringCmd
+	if _, err := s.client.TxPipelined(ctx, func(pipe redis.Pipeliner) error {
+		for _, optionID := range optionIDs {
+			pipe.HIncrBy(ctx, countsKey, optionID, 1)
+		}
+		read = pipe.HGetAll(ctx, countsKey)
+		return nil
+	}); err != nil {
+		return nil, fmt.Errorf("increment poll counts: %w", err)
+	}
+
+	values, err := read.Result()
+	if err != nil {
+		return nil, fmt.Errorf("read updated poll counts: %w", err)
+	}
+	return parseCounts(values)
+}
+
+// RollbackVote undoes a vote after it was counted but before it was durably
+// persisted. It removes the voter claim and decrements each option.
+func (s *PollCountStore) RollbackVote(ctx context.Context, pollID, voterKey string, optionIDs []string) error {
+	args := make([]any, 0, len(optionIDs)+1)
+	args = append(args, voterKey)
+	for _, optionID := range optionIDs {
+		args = append(args, optionID)
+	}
+
+	if _, err := rollbackVoteScript.Run(
+		ctx,
+		s.client,
+		[]string{pollVotersKey(pollID), pollCountsKey(pollID)},
+		args...,
+	).Result(); err != nil {
+		return fmt.Errorf("rollback poll vote: %w", err)
+	}
+	return nil
+}
+
+// Publish sends a vote update to the poll's pub/sub channel.
+func (s *PollCountStore) Publish(ctx context.Context, pollID string, payload []byte) error {
+	if err := s.client.Publish(ctx, pollChannel(pollID), payload).Err(); err != nil {
+		return fmt.Errorf("publish poll update: %w", err)
+	}
+	return nil
 }
 
 // Totals returns the total vote count for each poll ID.
@@ -88,9 +187,9 @@ func (s *PollCountStore) Totals(ctx context.Context, pollIDs []string) (map[stri
 	return totals, nil
 }
 
-// Delete removes a poll's Redis keys.
+// Delete removes a poll's Redis keys: counts and voter claims.
 func (s *PollCountStore) Delete(ctx context.Context, pollID string) error {
-	if err := s.client.Del(ctx, pollCountsKey(pollID)).Err(); err != nil {
+	if err := s.client.Del(ctx, pollCountsKey(pollID), pollVotersKey(pollID)).Err(); err != nil {
 		return fmt.Errorf("delete poll counts: %w", err)
 	}
 	return nil

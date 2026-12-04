@@ -12,4 +12,8 @@ var (
 
 	// ErrPollNotFound indicates that no poll matched the lookup.
 	ErrPollNotFound = errors.New("poll not found")
+
+	// ErrVoteExists indicates that the unique (poll, voter) index rejected a
+	// second vote from the same voter.
+	ErrVoteExists = errors.New("vote already exists")
 )

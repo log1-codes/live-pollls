@@ -3,7 +3,8 @@
 A monorepo for a real-time live polling application. Polls will be created by
 presenters, answered by audiences, and updated live via WebSockets.
 
-> **Status:** scaffolding only. No product features are implemented yet.
+> **Status:** authentication, poll management, voting, and Redis live updates
+> are implemented. WebSocket fan-out is next.
 
 ## Stack
 
@@ -131,6 +132,7 @@ Errors use a consistent envelope:
 | `POST`   | `/api/polls`               | Bearer | Create a poll                      |
 | `GET`    | `/api/polls/mine`          | Bearer | List your polls with total votes   |
 | `GET`    | `/api/polls/:id`           | No     | Get a poll and its current counts  |
+| `POST`   | `/api/polls/:id/vote`      | Optional | Cast a vote                      |
 | `PATCH`  | `/api/polls/:id/close`     | Bearer | Close your poll                    |
 | `DELETE` | `/api/polls/:id`           | Bearer | Delete your poll and Redis counts  |
 
@@ -163,6 +165,58 @@ total votes:
 `GET /api/polls/mine` returns `{ "polls": [...] }`, with each poll including
 `totalVotes`. Closing and deleting require ownership; other users receive
 `403 forbidden`. Malformed poll IDs return `400 invalid_poll_id`.
+
+### Voting
+
+`POST /api/polls/:id/vote` is public. A valid Bearer token is optional and, when
+present, attributes the vote to that user. The body selects one option, or
+several when the poll allows multiple choices:
+
+```json
+{
+  "optionIds": ["<option-id>"]
+}
+```
+
+The server rejects votes when the poll is closed or past `expiresAt`, when an
+option does not belong to the poll, when options are duplicated, or when more
+than one option is sent to a single-choice poll. Successful votes return the
+updated counts:
+
+```json
+{
+  "pollId": "<poll-id>",
+  "counts": { "<option-id>": 1 },
+  "totalVotes": 1
+}
+```
+
+**Duplicate-vote prevention.** Authenticated voters are keyed by user ID.
+Anonymous voters send a stable ID in the `X-Voter-ID` header or the `voterId`
+cookie (the server mints an HttpOnly cookie when neither is present). The
+voter key is a SHA-256 hash of the client IP plus that ID, so raw addresses are
+never stored. Votes are claimed with `SADD poll:{id}:voters`, counted with
+`HINCRBY poll:{id}:counts`, and persisted to the MongoDB `votes` collection
+with a unique `(poll_id, voter_key)` index. If persistence fails, the Redis
+claim and counts are rolled back.
+
+Vote requests are limited to 20 per minute per client IP. Excess requests
+return `429 rate_limited` with `Retry-After: 60`.
+
+After a successful vote the full update is published to the Redis channel
+`poll:{id}`:
+
+```json
+{
+  "pollId": "<poll-id>",
+  "counts": { "<option-id>": 1 },
+  "totalVotes": 1
+}
+```
+
+Vote errors use `400 invalid_poll_id`, `400 invalid_voter_id`,
+`404 poll_not_found`, `409 poll_closed`, `409 poll_expired`,
+`409 already_voted`, and `429 rate_limited`.
 
 ### Health check
 
